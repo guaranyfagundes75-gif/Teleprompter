@@ -1,0 +1,1443 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Smart Teleprompter Pro</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: equipamento de estúdio — sóbrio, preciso, nada compete com o texto
+   IDEA: monitor de teleprompter com luz de tally (verde lendo, âmbar pausa, magenta improviso)
+   PICTURE: o próprio prompter: texto grande com linha de leitura perto da lente
+   COLOUR/TYPE: grafite profundo + tally; Atkinson Hyperlegible no texto, Manrope na interface
+   LAYOUT: uma coluna; no prompter só tally, texto e um trilho de controles */
+:root{color-scheme:light dark;--bg:light-dark(#f4f3ef,#0e0f11);--panel:light-dark(#ffffff,#17191c);--line:light-dark(#d9d7d0,#2a2d32);--ink:light-dark(#141518,#eceae4);--mute:light-dark(#5d6067,#9a9da4);--acc:light-dark(#0b7a5c,#3ddc97);--amber:#f5b324;--mag:#ff4f8b;--rec:#ff3b30}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,system-ui,sans-serif;overflow-x:clip}
+button,select,input,textarea{font:inherit;color:inherit}
+button{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#04130d;font-weight:700}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.wrap{max-width:860px;margin:0 auto;padding:max(16px,env(safe-area-inset-top)) max(5vw,16px) 48px}
+h1{font-size:clamp(30px,6vw,44px);line-height:1.05;margin:24px 0 6px;text-wrap:balance}
+h2{font-size:20px;margin:28px 0 10px}
+.sub{color:var(--mute);margin:0 0 20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px}
+.tile{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end;min-height:96px;padding:14px;text-align:left;font-weight:700;font-size:17px}
+.tile small{font-weight:400;color:var(--mute);font-size:13px}
+.tile.go{background:#111;color:#fff;border-color:#111}
+.tile.go small{color:#b9bcc2}
+.list{display:flex;flex-direction:column;gap:8px}
+.row{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.row b{display:block}.row span{color:var(--mute);font-size:14px}
+.empty{color:var(--mute);padding:12px 0}
+label.f{display:block;font-size:14px;color:var(--mute);margin:14px 0 6px}
+input[type=text],textarea,select{width:100%;min-height:44px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);font-size:16px}
+textarea{min-height:42vh;line-height:1.6;resize:vertical}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+.meta{color:var(--mute);font-size:14px}
+.view{display:none}.view.on{display:block}
+/* ---------- prompter */
+#prompter{position:fixed;inset:0;background:var(--pbg,#000);color:var(--pink,#f2f0ea);display:none;flex-direction:column;z-index:5}
+#prompter.on{display:flex}
+.tally{display:flex;align-items:center;gap:12px;padding:max(8px,env(safe-area-inset-top)) 14px 8px;background:#000;color:#ddd;font-size:14px}
+.lamp{width:12px;height:12px;border-radius:50%;background:#444;box-shadow:0 0 0 3px #222}
+.st-reading .lamp{background:#3ddc97;box-shadow:0 0 12px #3ddc97}
+.st-paused .lamp{background:var(--amber);box-shadow:0 0 12px var(--amber)}
+.st-improvising .lamp{background:var(--mag);box-shadow:0 0 14px var(--mag)}
+.tally .state{font-weight:700;color:#fff}
+.tally .grow{flex:1}
+.tally>span{white-space:nowrap}.show-s{display:none}
+@media(max-width:600px){.tally .hide-s{display:none}.tally .show-s{display:inline}.tally{gap:9px}}
+.mic{display:none;align-items:center;gap:6px;color:#ff8a80}
+.mic.on{display:flex}.mic i{width:8px;height:8px;border-radius:50%;background:var(--rec);animation:blink 1.2s infinite}
+@keyframes blink{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.mic i{animation:none}}
+.prog{height:3px;background:#222}.prog div{height:100%;width:0;background:#3ddc97;transition:width .3s}
+.stage{position:relative;flex:1;overflow:hidden}
+.tbox{position:absolute;left:0;right:0;top:0;height:100%;overflow:hidden;z-index:2}
+#prompter.cam .tbox{height:var(--tbh,44%);background:linear-gradient(rgba(0,0,0,.72),rgba(0,0,0,.55) 85%,rgba(0,0,0,0));--pink:#f6f4ee;--ppast:rgba(246,244,238,.4)}
+#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;z-index:0;background:#000}
+#prompter.cam #cam{display:block}
+.count{position:absolute;inset:0;display:none;place-items:center;font:700 120px/1 Manrope,sans-serif;color:#fff;text-shadow:0 4px 30px rgba(0,0,0,.6);z-index:6}
+.count.on{display:grid}
+.rec{display:none;align-items:center;gap:6px;color:#fff;font-weight:700}.rec.on{display:flex}.rec i{width:10px;height:10px;border-radius:50%;background:var(--rec)}
+#p-cam.on{background:#3a1d1d;border-color:var(--rec);color:#ffd2cf}
+video.prev{width:100%;max-height:52vh;border-radius:12px;background:#000}
+.readline{position:absolute;left:0;right:0;top:22%;height:0;border-top:2px dashed rgba(255,255,255,.18);pointer-events:none;z-index:2}
+.readline::before{content:"";position:absolute;left:4px;top:-9px;border:8px solid transparent;border-left:12px solid #3ddc97}
+#text{position:absolute;left:0;right:0;top:0;padding:0 var(--pm,8%) 70vh;z-index:1;font:var(--pfs,44px)/var(--plh,1.45) "Atkinson Hyperlegible",system-ui,sans-serif;will-change:transform;white-space:pre-wrap}
+#text.mirror{transform-origin:center}
+#text .w{border-radius:6px;transition:color .2s,background .2s;cursor:pointer}
+#text .w.past{color:var(--ppast,rgba(242,240,234,.38))}
+#text.hl .w.sent{color:var(--pink,#f2f0ea)}
+#text .w.cur{background:rgba(61,220,151,.22);box-shadow:0 0 0 3px rgba(61,220,151,.22)}
+#prompter.st-improvising .w.cur{background:rgba(255,79,139,.25);box-shadow:0 0 0 3px rgba(255,79,139,.25)}
+.ghost{position:absolute;left:12px;right:12px;bottom:12px;z-index:5;background:rgba(255,79,139,.14);border:1px solid rgba(255,79,139,.5);color:#ffd2e1;border-radius:12px;padding:8px 12px;font-size:15px;display:none}
+.ghost.on{display:block}
+.rail{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px max(10px,env(safe-area-inset-bottom));background:#0b0b0c;color:#eee;border-top:1px solid #222}
+.rail button,.rail select{background:#1b1c1f;border-color:#2c2e33;color:#eee}
+.rail select{width:auto;min-height:44px}
+.rail .go{background:#3ddc97;border-color:#3ddc97;color:#04130d;font-weight:700;min-width:110px}
+.rail .go.stop{background:var(--rec);border-color:var(--rec);color:#fff}
+.rail .sp{flex:1}
+.test{display:none;gap:8px;padding:8px 12px;background:#141416;border-top:1px solid #222}
+.test.on{display:flex}
+.test input{background:#000;color:#fff;border-color:#333}
+.test button{background:#1b1c1f;border-color:#2c2e33;color:#eee}
+.banner{display:none;padding:10px 14px;background:#3a2a05;color:#ffe3a3;font-size:14px}
+.banner.on{display:block}
+/* sheets */
+.sheet{position:fixed;inset:auto 0 0 0;max-height:86vh;overflow:auto;background:var(--panel);color:var(--ink);border-radius:18px 18px 0 0;padding:18px max(5vw,16px) max(22px,env(safe-area-inset-bottom));z-index:9;box-shadow:0 -20px 60px rgba(0,0,0,.5);display:none}
+.sheet.on{display:block}
+.sheet h3{margin:0 0 8px;font-size:20px}
+.rng{display:grid;grid-template-columns:8.5em minmax(0,1fr) 3.5em;gap:10px;align-items:center;margin:10px 0}
+.rng output{text-align:right;color:var(--mute);font-size:14px;white-space:nowrap}
+input[type=range]{width:100%;accent-color:var(--acc);height:44px}
+.note{border:1px solid var(--line);border-radius:12px;padding:12px;margin:8px 0;display:grid;grid-template-columns:28px minmax(0,1fr);gap:8px}
+.note input{width:22px;height:22px;margin-top:3px;accent-color:var(--mag)}
+.note .when{font-size:13px;color:var(--mute)}
+.note q{display:block;margin-top:4px}
+.diff{white-space:pre-wrap;border:1px solid var(--line);border-radius:12px;padding:14px;max-height:40vh;overflow:auto;line-height:1.6}
+.diff ins{background:rgba(255,79,139,.18);text-decoration:none;border-bottom:2px solid var(--mag)}
+.foot{margin-top:28px;color:var(--mute);font-size:13px}
+@media(max-width:600px){#text{--pfs:34px}.rail .hide-s{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <section id="v-home" class="view on">
+    <h1>Smart Teleprompter Pro</h1>
+    <p class="sub">O teleprompter que acompanha você: segue a fala, congela quando você improvisa e retoma sozinho quando você volta ao texto.</p>
+    <div class="grid">
+      <button class="tile go" id="b-start">Iniciar gravação<small id="b-start-sub">Abrir o último roteiro</small></button>
+      <button class="tile" id="b-new">Novo roteiro<small>Escrever ou importar .txt</small></button>
+      <button class="tile" id="b-lib">Meus roteiros<small id="lib-count"></small></button>
+      <button class="tile" id="b-set">Configurações<small>Texto, cores, sensibilidade</small></button>
+    </div>
+    <h2>Meus roteiros</h2>
+    <div class="list" id="lib"></div>
+    <h2>Últimas gravações</h2>
+    <p class="meta" id="store"></p>
+    <div class="list" id="recs"></div>
+    <h2>Últimas sessões</h2>
+    <div class="list" id="sess"></div>
+    <p class="foot">Protótipo MVP (Fases 1–3). Gratuito. Reconhecimento de voz e câmera do próprio navegador. Roteiros, sessões e vídeos ficam só neste aparelho, até você salvar na galeria.</p>
+  </section>
+
+  <section id="v-edit" class="view">
+    <div class="bar"><button id="e-back">‹ Voltar</button></div>
+    <h1 id="e-h">Novo roteiro</h1>
+    <label class="f" for="e-title">Título</label>
+    <input type="text" id="e-title" placeholder="Ex.: Reels — dicas de gravação">
+    <label class="f" for="e-folder">Pasta / categoria</label>
+    <input type="text" id="e-folder" placeholder="Ex.: Instagram">
+    <label class="f" for="e-text">Roteiro</label>
+    <textarea id="e-text" placeholder="Cole ou escreva o roteiro aqui"></textarea>
+    <div class="bar">
+      <span class="meta" id="e-meta"></span><span class="sp" style="flex:1"></span>
+      <label class="meta"><input type="file" id="e-file" accept=".txt,text/plain" hidden><button type="button" id="e-imp">Importar .txt</button></label>
+      <button id="e-save">Salvar</button>
+      <button class="pri" id="e-run">Abrir no teleprompter</button>
+    </div>
+  </section>
+</div>
+
+<div id="prompter" class="st-paused">
+  <div class="tally">
+    <span class="lamp"></span><span class="state" id="p-state">Pronto</span>
+    <span class="mic" id="p-mic" title="Microfone ativo"><i></i><span class="hide-s">Microfone ativo</span><span class="show-s">Mic</span></span><span class="rec" id="p-rec"><i></i>REC</span>
+    <span class="grow"></span>
+    <span id="p-wpm"></span><span id="p-time">00:00</span>
+  </div>
+  <div class="prog"><div id="p-prog"></div></div>
+  <div class="banner" id="p-banner"></div>
+  <div class="stage" id="p-stage">
+    <video id="cam" playsinline muted autoplay></video>
+    <div class="tbox" id="tbox"><div class="readline"></div><div id="text" class="hl"></div></div>
+    <div class="ghost" id="p-ghost"></div>
+    <div class="count" id="p-count"></div>
+  </div>
+  <div class="test" id="p-test">
+    <input type="text" id="p-say" placeholder="Teste manual: digite como se estivesse falando e toque Enviar">
+    <button id="p-send">Enviar</button>
+  </div>
+  <div class="rail">
+    <button class="go" id="p-go">Começar</button>
+    <select id="p-mode" aria-label="Modo">
+      <option value="smart">Inteligente</option>
+      <option value="voice">Controlado por voz</option>
+      <option value="classic">Tradicional</option>
+    </select>
+    <button id="p-minus" class="hide-s" aria-label="Diminuir fonte">A−</button>
+    <button id="p-plus" class="hide-s" aria-label="Aumentar fonte">A+</button>
+    <button id="p-cam" aria-pressed="false">Câmera</button>
+    <button id="p-opts">Ajustes</button>
+    <span class="sp"></span>
+    <button id="p-close">Sair</button>
+  </div>
+</div>
+
+<div class="sheet" id="s-opts" role="dialog" aria-label="Ajustes">
+  <h3>Ajustes</h3>
+  <div class="rng"><label for="o-fs">Fonte</label><input type="range" id="o-fs" min="22" max="96" step="2"><output id="o-fs-v"></output></div>
+  <div class="rng"><label for="o-lh">Entrelinhas</label><input type="range" id="o-lh" min="1.1" max="2.2" step="0.05"><output id="o-lh-v"></output></div>
+  <div class="rng"><label for="o-pm">Margens</label><input type="range" id="o-pm" min="2" max="30" step="1"><output id="o-pm-v"></output></div>
+  <div class="rng"><label for="o-sp">Velocidade (tradicional e voz)</label><input type="range" id="o-sp" min="10" max="200" step="5"><output id="o-sp-v"></output></div>
+  <div class="rng"><label for="o-sens">Sensibilidade do improviso</label><input type="range" id="o-sens" min="0" max="1" step="0.05"><output id="o-sens-v"></output></div>
+  <div class="rng"><label for="o-pause">Pausa de respiração</label><input type="range" id="o-pause" min="400" max="2500" step="100"><output id="o-pause-v"></output></div>
+  <h3 style="margin-top:20px">Câmera e gravação</h3>
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr))">
+    <div><label class="f" for="o-facing">Câmera</label><select id="o-facing"><option value="user">Frontal</option><option value="environment">Traseira</option></select></div>
+    <div><label class="f" for="o-orient">Enquadramento</label><select id="o-orient"><option value="v">Vertical 9:16 (Reels, TikTok)</option><option value="h">Horizontal 16:9 (YouTube)</option></select></div>
+    <div><label class="f" for="o-res">Resolução</label><select id="o-res"><option value="720">720p</option><option value="1080">1080p</option><option value="2160">4K, se o aparelho permitir</option></select></div>
+    <div><label class="f" for="o-timer">Temporizador</label><select id="o-timer"><option value="0">Sem contagem</option><option value="3">3 s</option><option value="5">5 s</option><option value="10">10 s</option></select></div>
+  </div>
+  <div class="rng"><label for="o-tbh">Área do texto sobre a câmera</label><input type="range" id="o-tbh" min="25" max="80" step="1"><output id="o-tbh-v"></output></div>
+  <label class="f" for="o-theme">Cores</label>
+  <select id="o-theme"><option value="night">Noite (branco no preto)</option><option value="paper">Papel (preto no branco)</option><option value="yellow">Alto contraste (amarelo no preto)</option></select>
+  <div class="bar">
+    <label><input type="checkbox" id="o-mirror"> Espelhar (vidro de teleprompter)</label>
+    <label><input type="checkbox" id="o-hl" checked> Destacar frase atual</label>
+    <label><input type="checkbox" id="o-test"> Teste manual (sem microfone)</label>
+  </div>
+  <p class="meta">Sensibilidade alta congela mais rápido e reconhece o retorno com menos palavras. Baixa evita congelar por apartes curtos.</p>
+  <div class="bar"><button class="pri" id="o-done">Fechar</button><button id="o-full">Tela cheia</button></div>
+</div>
+
+<div class="sheet" id="s-rec" role="dialog" aria-label="Gravação">
+  <h3 id="r-h">Gravação pronta</h3>
+  <p class="meta" id="r-meta"></p>
+  <video class="prev" id="r-video" controls playsinline></video>
+  <div class="bar">
+    <button class="pri" id="r-share">Salvar na galeria / compartilhar</button>
+    <button id="r-dl">Baixar arquivo</button>
+    <button id="r-notes">Smart Notes</button>
+    <button id="r-del">Excluir</button>
+    <button id="r-close">Fechar</button>
+  </div>
+  <p class="meta">No iPhone, toque em “Salvar na galeria” e escolha “Salvar Vídeo”. O vídeo fica guardado neste navegador até você excluir.</p>
+</div>
+
+<div class="sheet" id="s-notes" role="dialog" aria-label="Smart Notes">
+  <h3>Smart Notes</h3>
+  <p class="meta" id="n-sum"></p>
+  <div id="n-list"></div>
+  <div class="bar">
+    <button id="n-keep">Manter só o roteiro original</button>
+    <button class="pri" id="n-merge">Criar nova versão com as selecionadas</button>
+  </div>
+  <div id="n-prop" hidden>
+    <h3 style="margin-top:18px">Proposta de nova versão</h3>
+    <p class="meta">Nada foi alterado. Trechos em destaque são os improvisos inseridos. O polimento por IA entra na Fase 7; por enquanto você pode copiar o pedido pronto para a IA.</p>
+    <div class="diff" id="n-diff"></div>
+    <div class="bar"><button class="pri" id="n-ok">Aprovar e salvar como nova versão</button><button id="n-ai">Copiar pedido para IA</button><button id="n-no">Descartar</button></div>
+  </div>
+</div>
+
+<script>
+// GERADO por tools/bundle.mjs a partir de engine/src — não editar à mão
+
+// ---- text.ts
+/**
+ * Processamento de texto para português brasileiro.
+ *
+ * Responsável por transformar roteiro e transcrição em tokens comparáveis,
+ * tolerando as variações típicas de um reconhecedor de voz (ASR):
+ * acentos ausentes, grafias foneticamente equivalentes, contrações faladas
+ * ("pra", "tá", "cê") e números escritos por extenso ou em dígitos.
+ */
+
+                        
+                                               
+              
+                                              
+               
+                                           
+              
+                                                                         
+                 
+                                                              
+                
+ 
+
+                                            
+                
+                                                                                
+                
+              
+                                                  
+                   
+ 
+
+/** Palavras funcionais do pt-BR. Combinam em qualquer lugar, então pesam menos. */
+const STOPWORDS = new Set(
+  (
+    'a o as os um uma uns umas de da do das dos em na no nas nos num numa ' +
+    'por pela pelo pelas pelos para pra pro com sem sob sobre ate e ou mas ' +
+    'que se como quando onde ja nao sim mais menos muito muita tambem so ' +
+    'eu tu ele ela nos vos eles elas voce voces me te lhe nos vos meu minha ' +
+    'seu sua isso isto aquilo esse essa este esta aquele aquela ai la aqui ' +
+    'ser e foi era sao estar estou esta estao ter tem tinha ha vai vou ' +
+    'entao porque pois tipo ne ao aos à'
+  ).split(/\s+/),
+);
+
+/**
+ * Formas faladas → forma escrita canônica. O ASR costuma devolver a forma
+ * falada; o roteiro, a escrita.
+ */
+const SPOKEN_EQUIV                         = {
+  pra: 'para',
+  pro: 'para',
+  ta: 'esta',
+  to: 'estou',
+  tava: 'estava',
+  tavam: 'estavam',
+  ce: 'voce',
+  oce: 'voce',
+  vc: 'voce',
+  vcs: 'voces',
+  tb: 'tambem',
+  tbm: 'tambem',
+  q: 'que',
+};
+
+const NUMBER_WORDS                         = {
+  '0': 'zero', '1': 'um', '2': 'dois', '3': 'tres', '4': 'quatro', '5': 'cinco',
+  '6': 'seis', '7': 'sete', '8': 'oito', '9': 'nove', '10': 'dez', '11': 'onze',
+  '12': 'doze', '13': 'treze', '14': 'quatorze', '15': 'quinze', '16': 'dezesseis',
+  '17': 'dezessete', '18': 'dezoito', '19': 'dezenove', '20': 'vinte', '30': 'trinta',
+  '40': 'quarenta', '50': 'cinquenta', '60': 'sessenta', '70': 'setenta',
+  '80': 'oitenta', '90': 'noventa', '100': 'cem', '1000': 'mil',
+};
+// formas femininas e variantes
+const NUMBER_ALIASES                         = {
+  uma: 'um', duas: 'dois', catorze: 'quatorze', primeiro: 'um', primeira: 'um',
+};
+
+function stripAccents(s        )         {
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '');
+}
+
+function normalizeWord(w        )         {
+  let n = stripAccents(w.toLowerCase()).replace(/[^a-z0-9]/g, '');
+  if (n in NUMBER_WORDS) n = NUMBER_WORDS[n];
+  if (n in NUMBER_ALIASES) n = NUMBER_ALIASES[n];
+  if (n in SPOKEN_EQUIV) n = SPOKEN_EQUIV[n];
+  return n;
+}
+
+/**
+ * Chave fonética simplificada para pt-BR. Aproxima grafias que soam igual
+ * ("exceção"/"esseção", "casa"/"caza", "chave"/"xave", "Brasil"/"Brasiu").
+ */
+function phoneticKey(norm        )         {
+  let s = norm;
+  if (s.length <= 1) return s;
+  s = s.replace(/^h/, '');
+  s = s.replace(/ch/g, 'x').replace(/lh/g, 'li').replace(/nh/g, 'ni').replace(/ph/g, 'f');
+  s = s.replace(/sc(?=[ei])/g, 's').replace(/xc(?=[ei])/g, 's');
+  s = s.replace(/qu(?=[ei])/g, 'k').replace(/gu(?=[ei])/g, 'g');
+  s = s.replace(/c(?=[ei])/g, 's').replace(/c/g, 'k').replace(/q/g, 'k');
+  s = s.replace(/g(?=[ei])/g, 'j');
+  s = s.replace(/([aeiou])s(?=[aeiou])/g, '$1z');
+  s = s.replace(/ss/g, 's').replace(/rr/g, 'r');
+  s = s.replace(/y/g, 'i').replace(/w/g, 'v').replace(/h/g, '');
+  s = s.replace(/l$/, 'u').replace(/l(?=[^aeiou])/g, 'u');
+  s = s.replace(/(.)\1+/g, '$1');
+  // terminações átonas que o ASR troca com frequência
+  s = s.replace(/[eo]$/, (m) => (m === 'e' ? 'i' : 'u'));
+  return s;
+}
+
+function makeToken(raw        )               {
+  const norm = normalizeWord(raw);
+  if (!norm) return null;
+  const stop = STOPWORDS.has(norm);
+  // palavras longas carregam mais informação
+  const weight = stop ? 0.35 : Math.min(1.4, 0.7 + norm.length * 0.07);
+  return { raw, norm, key: phoneticKey(norm), weight, stop };
+}
+
+const WORD_RE = /[\p{L}\p{N}]+/gu;
+const SENTENCE_END_RE = /[.!?…:;]+|\n\s*\n/g;
+
+/** Tokeniza o roteiro mantendo posições, para destaque e retomada na tela. */
+function tokenizeScript(text        )                {
+  const sentenceBreaks           = [];
+  for (const m of text.matchAll(SENTENCE_END_RE)) sentenceBreaks.push(m.index  + m[0].length);
+  const out                = [];
+  let sentence = 0;
+  let b = 0;
+  for (const m of text.matchAll(WORD_RE)) {
+    const start = m.index ;
+    while (b < sentenceBreaks.length && sentenceBreaks[b] <= start) {
+      b++;
+      sentence++;
+    }
+    const t = makeToken(m[0]);
+    if (!t) continue;
+    out.push({ ...t, index: out.length, start, end: start + m[0].length, sentence });
+  }
+  return out;
+}
+
+/** Tokeniza fala transcrita (sem posições). */
+function tokenizeSpeech(text        )          {
+  const out          = [];
+  for (const m of text.matchAll(WORD_RE)) {
+    const t = makeToken(m[0]);
+    if (t) out.push(t);
+  }
+  return out;
+}
+
+function levenshtein(a        , b        )         {
+  if (a === b) return 0;
+  const la = a.length;
+  const lb = b.length;
+  if (!la) return lb;
+  if (!lb) return la;
+  let prev = new Array        (lb + 1);
+  let cur = new Array        (lb + 1);
+  for (let j = 0; j <= lb; j++) prev[j] = j;
+  for (let i = 1; i <= la; i++) {
+    cur[0] = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= lb; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+    }
+    [prev, cur] = [cur, prev];
+  }
+  return prev[lb];
+}
+
+/**
+ * Similaridade entre duas palavras, de 0 a 1.
+ * 1 = idênticas; 0.9 = mesma chave fonética; abaixo disso, edição de caracteres.
+ * Palavras curtas diferentes valem 0 (evita "da" ≈ "do").
+ */
+function wordSimilarity(a       , b       )         {
+  if (a.norm === b.norm) return 1;
+  if (a.key === b.key) return 0.9;
+  const max = Math.max(a.norm.length, b.norm.length);
+  if (max <= 3) return 0;
+  // flexões: "falando"/"falamos", "importante"/"importantes"
+  const d = levenshtein(a.key, b.key);
+  const r = 1 - d / Math.max(a.key.length, b.key.length);
+  if (r >= 0.72) return r * 0.9;
+  return 0;
+}
+
+
+// ---- align.ts
+/**
+ * Alinhamento local ponderado (variante de Smith–Waterman) entre o final da
+ * fala recente e uma janela do roteiro.
+ *
+ * Por que local e não literal: o apresentador troca palavras, engole artigos,
+ * repete trechos e o ASR erra. O alinhamento aceita substituições, palavras a
+ * mais na fala e palavras puladas do roteiro, cada uma com custo próprio, e
+ * devolve onde no roteiro a fala mais recente termina e com que confiança.
+ */
+
+const GAP_SPOKEN = 0.55; // palavra falada que não está no roteiro
+const GAP_SCRIPT = 0.4; // palavra do roteiro pulada
+const MISMATCH = 0.6;
+
+function alignTail(
+  spoken         ,
+  script               ,
+  from        ,
+  to        ,
+  opts               = {},
+)                     {
+  const a = Math.max(0, from);
+  const b = Math.min(script.length, to);
+  const m = spoken.length;
+  const n = b - a;
+  if (m === 0 || n <= 0) return null;
+
+  const W = n + 1;
+  const size = (m + 1) * W;
+  const H = new Float64Array(size);
+  const SI = new Int32Array(size); // linha inicial do alinhamento
+  const MT = new Int32Array(size); // nº de casamentos
+  const CM = new Int32Array(size); // nº de casamentos de conteúdo
+  const LI = new Int32Array(size).fill(-1); // última linha casada
+  const LJ = new Int32Array(size).fill(-1); // última coluna casada
+  const FJ = new Int32Array(size).fill(-1); // primeira coluna casada
+
+  for (let i = 1; i <= m; i++) {
+    const s = spoken[i - 1];
+    for (let j = 1; j <= n; j++) {
+      const t = script[a + j - 1];
+      const idx = i * W + j;
+      const d = (i - 1) * W + (j - 1);
+      const u = (i - 1) * W + j;
+      const l = i * W + (j - 1);
+      const sim = wordSimilarity(s, t);
+      const wt = (s.weight + t.weight) / 2;
+
+      let best = 0;
+      let src = -1; // 0 diag, 1 up, 2 left, 3 novo início
+      if (sim > 0) {
+        const fresh = sim * wt;
+        const diag = H[d] > 0 ? H[d] + sim * wt : 0;
+        if (diag >= fresh && diag > best) {
+          best = diag;
+          src = 0;
+        } else if (fresh > best) {
+          best = fresh;
+          src = 3;
+        }
+      } else if (H[d] > 0) {
+        const diag = H[d] - MISMATCH * wt;
+        if (diag > best) {
+          best = diag;
+          src = 0;
+        }
+      }
+      if (H[u] > 0) {
+        const up = H[u] - GAP_SPOKEN * s.weight;
+        if (up > best) {
+          best = up;
+          src = 1;
+        }
+      }
+      if (H[l] > 0) {
+        const left = H[l] - GAP_SCRIPT * t.weight;
+        if (left > best) {
+          best = left;
+          src = 2;
+        }
+      }
+      if (src === -1) continue; // H = 0
+      H[idx] = best;
+      const matched = sim > 0 && (src === 0 || src === 3);
+      if (src === 3) {
+        SI[idx] = i - 1;
+        MT[idx] = 1;
+        CM[idx] = s.stop ? 0 : 1;
+        LI[idx] = i;
+        LJ[idx] = a + j - 1;
+        FJ[idx] = a + j - 1;
+      } else {
+        const p = src === 0 ? d : src === 1 ? u : l;
+        SI[idx] = SI[p];
+        MT[idx] = MT[p] + (matched ? 1 : 0);
+        CM[idx] = CM[p] + (matched && !s.stop ? 1 : 0);
+        LI[idx] = matched ? i : LI[p];
+        LJ[idx] = matched ? a + j - 1 : LJ[p];
+        FJ[idx] = FJ[p];
+      }
+    }
+  }
+
+  // Candidatos: alinhamentos que terminam na palavra falada mais recente.
+  // Somamos o peso da fala para normalizar a confiança.
+  const prefix = new Float64Array(m + 1);
+  for (let i = 0; i < m; i++) prefix[i + 1] = prefix[i] + spoken[i].weight;
+
+  let bestRes                     = null;
+  let bestRank = -Infinity;
+  for (let j = 1; j <= n; j++) {
+    const idx = m * W + j;
+    if (H[idx] <= 0 || LJ[idx] < 0) continue;
+    // só conta células cuja última ação foi casar (evita "esticar" o fim)
+    if (LJ[idx] !== a + j - 1 && LI[idx] === m) continue;
+    const si = SI[idx];
+    const maxW = prefix[m] - prefix[si];
+    const conf = maxW > 0 ? Math.min(1, H[idx] / maxW) : 0;
+    const rank = H[idx] - (opts.prior ? opts.prior(LJ[idx]) : 0);
+    if (rank > bestRank) {
+      bestRank = rank;
+      bestRes = {
+        endIndex: LJ[idx],
+        startIndex: FJ[idx],
+        spokenStart: si,
+        trailingUnmatched: m - LI[idx],
+        matches: MT[idx],
+        contentMatches: CM[idx],
+        score: H[idx],
+        confidence: conf,
+      };
+    }
+  }
+  return bestRes;
+}
+
+
+// ---- tracker.ts
+/**
+ * SMART SPEECH TRACKING
+ *
+ * Máquina de estados que acompanha o apresentador:
+ *
+ *   reading      → acompanha a fala e avança a posição no roteiro
+ *   paused       → silêncio (respiração, pausa dramática): mantém a posição
+ *   improvising  → fala fora do roteiro: congela e continua ouvindo
+ *   (retorno)    → uma sequência do roteiro é reconhecida: volta a "reading"
+ *
+ * Regra de ouro: silêncio NUNCA vira improvisação. Só palavras faladas que o
+ * roteiro não explica podem congelar a rolagem.
+ */
+
+
+const DEFAULT_CONFIG                = {
+  sensitivity: 0.5,
+  pauseMs: 900,
+  minNoteWords: 3,
+};
+
+                            
+             
+                                              
+                  
+                
+                                                                                     
+                      
+                                                          
+                             
+               
+                  
+ 
+
+                                  
+                      
+                                              
+                   
+                                                                          
+                          
+                   
+                   
+                         
+                                                       
+                     
+                     
+                               
+ 
+
+                 
+             
+            
+ 
+
+                      
+                    
+                     
+                    
+ 
+
+function thresholdsFor(sensitivity        )             {
+  const s = Math.max(0, Math.min(1, sensitivity));
+  return {
+    // quantas palavras "inexplicáveis" seguidas até congelar
+    improvRun: 5 - 2.5 * s,
+    // confiança mínima para reconhecer o retorno
+    returnConf: 0.72 - 0.17 * s,
+    // palavras do roteiro em sequência para reconhecer o retorno
+    returnMin: Math.round(4 - 2 * s),
+  };
+}
+
+const TRACK_TAIL = 7;
+const RETURN_TAIL = 8;
+const LOOK_BEHIND = 6;
+const LOOK_AHEAD = 26;
+
+class SmartSpeechTracker {
+           script               ;
+          cfg               ;
+          th            ;
+          heard          = [];
+          volatile          = [];
+          state               = 'idle';
+          pos = -1;
+          provisional = -1;
+          freezePos = -1;
+          offRun = 0;
+          runStart = -1; // índice em heard da 1ª palavra da sequência fora do roteiro
+          lastSpeechAt = 0;
+          t0 = 0;
+          lastConf = 0;
+          progressLog                               = [];
+          notes              = [];
+          active                                                 = null;
+          nextNoteId = 1;
+          index = new Map                  ();
+          listeners = new Set                              ();
+
+  constructor(scriptText        , config                         = {}) {
+    this.script = tokenizeScript(scriptText);
+    this.cfg = { ...DEFAULT_CONFIG, ...config };
+    this.th = thresholdsFor(this.cfg.sensitivity);
+    for (const t of this.script) {
+      if (t.stop) continue;
+      const list = this.index.get(t.key) ?? [];
+      list.push(t.index);
+      this.index.set(t.key, list);
+    }
+  }
+
+  // ---------------------------------------------------------------- API
+
+  start(nowMs        )       {
+    this.t0 = nowMs;
+    this.lastSpeechAt = nowMs;
+    this.state = 'paused';
+    this.emit();
+  }
+
+  setConfig(c                        )       {
+    this.cfg = { ...this.cfg, ...c };
+    this.th = thresholdsFor(this.cfg.sensitivity);
+  }
+
+  getConfig()                {
+    return { ...this.cfg };
+  }
+
+  onChange(fn                              )             {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  /**
+   * Entrada principal.
+   * @param stable  palavras novas que o ASR já não vai mais revisar
+   * @param volatile palavras parciais (podem mudar na próxima atualização)
+   */
+  push(stable                   , volatile                   , nowMs        )       {
+    const st = tokenizeSpeech(Array.isArray(stable) ? stable.join(' ') : stable);
+    const vo = tokenizeSpeech(Array.isArray(volatile) ? volatile.join(' ') : volatile);
+    if (st.length || vo.length) this.lastSpeechAt = nowMs;
+    if (this.state === 'idle') this.start(nowMs);
+    if (this.state === 'paused' && (st.length || vo.length)) this.state = 'reading';
+
+    for (const tok of st) {
+      this.heard.push({ tok, t: nowMs });
+      this.step(this.heard.length - 1, nowMs);
+    }
+    this.volatile = vo;
+    this.provisional = -1;
+    if (this.state === 'reading' && vo.length) {
+      const tail = this.tail(TRACK_TAIL - Math.min(vo.length, 3)).concat(vo);
+      const r = this.trackAlign(tail);
+      if (r && this.acceptTrack(r) && r.endIndex > this.pos) this.provisional = r.endIndex;
+    }
+    this.emit();
+  }
+
+  /** Chamar periodicamente (ex.: a cada 100–250 ms) para detectar pausas. */
+  tick(nowMs        )       {
+    if (this.state === 'reading' && nowMs - this.lastSpeechAt >= this.cfg.pauseMs) {
+      this.state = 'paused';
+      this.provisional = -1;
+      this.emit();
+    }
+  }
+
+  /** Toque manual: posiciona a leitura numa palavra e sai da improvisação. */
+  seek(index        , nowMs        )       {
+    if (this.state === 'improvising') this.closeNote(null, nowMs, this.heard.length);
+    this.pos = Math.max(-1, Math.min(this.script.length - 1, index));
+    this.offRun = 0;
+    this.runStart = -1;
+    this.state = 'paused';
+    this.emit();
+  }
+
+  /** Encerra a sessão (fecha improvisação aberta). */
+  stop(nowMs        )                  {
+    if (this.state === 'improvising') this.closeNote(null, nowMs, this.heard.length);
+    this.state = 'idle';
+    this.emit();
+    return this.snapshot();
+  }
+
+  snapshot()                  {
+    const display =
+      this.state === 'reading' && this.provisional > this.pos ? this.provisional : this.pos;
+    const tok = this.script[Math.max(0, display)];
+    return {
+      state: this.state,
+      position: this.pos,
+      displayPosition: display,
+      sentence: tok ? tok.sentence : 0,
+      progress: this.script.length ? (this.pos + 1) / this.script.length : 0,
+      wordsPerMinute: this.wpm(),
+      confidence: this.lastConf,
+      notes: this.notes.slice(),
+      activeNote: this.active
+        ? { ...this.active.note, words: this.active.note.words.slice(), text: this.active.note.words.join(' ') }
+        : null,
+    };
+  }
+
+  // ---------------------------------------------------------- internals
+
+          emit()       {
+    if (!this.listeners.size) return;
+    const s = this.snapshot();
+    for (const fn of this.listeners) fn(s);
+  }
+
+          tail(n        , endInclusive = this.heard.length - 1)          {
+    const from = Math.max(0, endInclusive - n + 1);
+    const out          = [];
+    for (let i = from; i <= endInclusive; i++) out.push(this.heard[i].tok);
+    return out;
+  }
+
+          trackAlign(tail         )                     {
+    const pos = this.pos;
+    return alignTail(tail, this.script, pos - LOOK_BEHIND, pos + LOOK_AHEAD, {
+      prior: (e) => (e > pos + 1 ? (e - pos - 1) * 0.05 : (pos + 1 - e) * 0.09),
+    });
+  }
+
+          acceptTrack(r             )          {
+    if (r.trailingUnmatched > 0) return false;
+    const jump = r.endIndex - this.pos;
+    if (jump > 10) return r.contentMatches >= 3 && r.confidence >= 0.6;
+    if (jump < -1) return r.contentMatches >= 3 && r.confidence >= 0.7;
+    if (r.contentMatches >= 2 && r.confidence >= 0.5) return true;
+    return r.contentMatches >= 1 && jump <= 3 && r.confidence >= 0.6;
+  }
+
+  /** A palavra é explicada por algum trecho próximo do roteiro? */
+          explained(tok       )          {
+    const from = Math.max(0, this.pos - 2);
+    const to = Math.min(this.script.length, this.pos + 6);
+    for (let i = from; i < to; i++) if (wordSimilarity(tok, this.script[i]) >= 0.72) return true;
+    return false;
+  }
+
+          step(h        , now        )       {
+    const tok = this.heard[h].tok;
+
+    if (this.state === 'improvising') {
+      this.active .note.words.push(tok.raw);
+      this.active .note.endMs = this.heard[h].t - this.t0;
+      this.tryReturn(h, now);
+      return;
+    }
+
+    const r = this.trackAlign(this.tail(TRACK_TAIL, h));
+    if (r && this.acceptTrack(r)) {
+      this.advance(r, now);
+      return;
+    }
+
+    // não avançou: a palavra conta para a sequência "fora do roteiro"?
+    const ok = this.explained(tok);
+    if (tok.stop) {
+      if (!ok) this.bumpRun(h, 0.5);
+    } else if (ok) {
+      this.offRun = Math.max(0, this.offRun - 1);
+      if (this.offRun === 0) this.runStart = -1;
+    } else {
+      this.bumpRun(h, 1);
+    }
+
+    if (this.offRun >= this.th.improvRun) this.enterImprov(h, now);
+  }
+
+          bumpRun(h        , w        )       {
+    if (this.runStart < 0) this.runStart = h;
+    this.offRun += w;
+  }
+
+          advance(r             , now        )       {
+    if (r.endIndex !== this.pos) {
+      this.pos = r.endIndex;
+      this.progressLog.push({ t: now, pos: this.pos });
+      if (this.progressLog.length > 64) this.progressLog.shift();
+    }
+    this.lastConf = r.confidence;
+    this.offRun = 0;
+    this.runStart = -1;
+  }
+
+          enterImprov(h        , now        )       {
+    this.state = 'improvising';
+    this.freezePos = this.pos;
+    const first = this.runStart >= 0 ? this.runStart : h;
+    const words = this.heard.slice(first, h + 1).map((x) => x.tok.raw);
+    this.active = {
+      firstHeard: first,
+      note: {
+        id: this.nextNoteId++,
+        startMs: this.heard[first].t - this.t0,
+        endMs: this.heard[h].t - this.t0,
+        anchorIndex: this.pos,
+        resumeIndex: null,
+        text: '',
+        words,
+      },
+    };
+    this.offRun = 0;
+    this.runStart = -1;
+    this.provisional = -1;
+  }
+
+          returnOk(r                    , strict         )                   {
+    if (!r || r.trailingUnmatched > 0) return false;
+    const min = this.th.returnMin + (strict ? 1 : 0);
+    const conf = this.th.returnConf + (strict ? 0.1 : 0);
+    if (r.matches < min || r.contentMatches < Math.max(1, min - 1)) return false;
+    if (r.confidence < conf) return false;
+    // compacto: as palavras casadas não podem estar espalhadas pelo roteiro
+    return r.endIndex - r.startIndex + 1 <= r.matches * 2 + 1;
+  }
+
+          tryReturn(h        , now        )       {
+    const tail = this.tail(RETURN_TAIL, h);
+    const f = this.freezePos;
+    // 1) perto do ponto de congelamento (retomada natural ou repetindo a frase anterior)
+    let r = alignTail(tail, this.script, f - 25, f + 60, {
+      prior: (e) => (e > f + 1 ? (e - f - 1) * 0.012 : (f + 1 - e) * 0.02),
+    });
+    let ok = this.returnOk(r, false);
+    // 2) em qualquer lugar do roteiro (o apresentador pulou um trecho)
+    if (!ok) {
+      r = this.globalSearch(tail);
+      ok = this.returnOk(r, true);
+    }
+    if (!ok || !r) return;
+
+    const spokenStartHeard = h - tail.length + 1 + r.spokenStart;
+    this.closeNote(r.endIndex, now, spokenStartHeard);
+    this.state = 'reading';
+    this.advance(r, now);
+  }
+
+          globalSearch(tail         )                     {
+    const seen = new Set        ();
+    let best                     = null;
+    const probe = tail.slice(-4);
+    for (const tok of probe) {
+      if (tok.stop) continue;
+      const hits = this.index.get(tok.key);
+      if (!hits) continue;
+      for (const hIdx of hits) {
+        const bucket = hIdx >> 3;
+        if (seen.has(bucket)) continue;
+        seen.add(bucket);
+        const r = alignTail(tail, this.script, hIdx - 10, hIdx + 10);
+        if (r && (!best || r.score > best.score)) best = r;
+      }
+    }
+    return best;
+  }
+
+  /** Fecha a improvisação. Palavras a partir de `cutHeard` pertencem ao roteiro. */
+          closeNote(resumeIndex               , _now        , cutHeard        )       {
+    const a = this.active;
+    this.active = null;
+    if (!a) return;
+    const keep = Math.max(0, cutHeard - a.firstHeard);
+    const words = a.note.words.slice(0, keep);
+    if (words.length >= this.cfg.minNoteWords) {
+      const lastHeard = this.heard[a.firstHeard + words.length - 1];
+      this.notes.push({
+        ...a.note,
+        words,
+        text: words.join(' '),
+        endMs: lastHeard ? lastHeard.t - this.t0 : a.note.endMs,
+        resumeIndex,
+      });
+    }
+  }
+
+          wpm()         {
+    const log = this.progressLog;
+    if (log.length < 2) return 0;
+    const last = log[log.length - 1];
+    let first = log[0];
+    for (const e of log) {
+      if (last.t - e.t <= 15000) {
+        first = e;
+        break;
+      }
+    }
+    const dt = (last.t - first.t) / 60000;
+    if (dt <= 0) return 0;
+    return Math.max(0, Math.round((last.pos - first.pos) / dt));
+  }
+}
+
+
+// ---- stabilizer.ts
+/**
+ * Converte resultados cumulativos do reconhecedor (parciais que se reescrevem)
+ * num fluxo "estável + volátil" que o tracker consome.
+ *
+ * Funciona com Web Speech API, SFSpeechRecognizer / SpeechAnalyzer (iOS) e
+ * SpeechRecognizer (Android): todos entregam a transcrição acumulada da sessão
+ * com o final ainda sujeito a revisão.
+ */
+const STAB_WORD_RE = /[\p{L}\p{N}]+/gu;
+
+class TranscriptStabilizer {
+          committed = 0;
+                   holdBack        ;
+
+  /** @param holdBack quantas palavras finais de um parcial ainda podem mudar */
+  constructor(holdBack = 2) {
+    this.holdBack = holdBack;
+  }
+
+  /** Nova sessão do reconhecedor (ele reinicia a transcrição do zero). */
+  reset()       {
+    this.committed = 0;
+  }
+
+  update(fullTranscript        , isFinal         )                                           {
+    const words = fullTranscript.match(STAB_WORD_RE) ?? [];
+    const upTo = isFinal ? words.length : Math.max(0, words.length - this.holdBack);
+    const stable = upTo > this.committed ? words.slice(this.committed, upTo) : [];
+    this.committed = Math.max(this.committed, upTo);
+    if (isFinal) this.committed = words.length;
+    return { stable, volatile: words.slice(this.committed) };
+  }
+}
+
+
+// ---- notes.ts
+/**
+ * SMART NOTES — pós-gravação.
+ *
+ * Três caminhos ao final:
+ *  1. manter o roteiro original (nada a fazer: o roteiro nunca é alterado na gravação)
+ *  2. consultar as improvisações (lista de SmartNote com tempo e ponto do roteiro)
+ *  3. criar nova versão incorporando improvisações escolhidas
+ *
+ * O caminho 3 aqui gera uma PROPOSTA determinística (inserção no fim da frase
+ * onde a improvisação aconteceu) e o prompt para a IA polir o texto. Nada é
+ * aplicado sem aprovação explícita do usuário.
+ */
+                                              
+
+function sentenceEndChar(script        , anchorIndex        )         {
+  const toks = tokenizeScript(script);
+  if (anchorIndex < 0 || !toks.length) return 0;
+  const a = toks[Math.min(anchorIndex, toks.length - 1)];
+  let last = a;
+  for (let i = a.index + 1; i < toks.length && toks[i].sentence === a.sentence; i++) last = toks[i];
+  let end = last.end;
+  while (end < script.length && /[.!?…:;"')\]]/.test(script[end])) end++;
+  return end;
+}
+
+function tidy(words          )         {
+  const s = words.join(' ').trim();
+  if (!s) return s;
+  const cap = s[0].toUpperCase() + s.slice(1);
+  return /[.!?…]$/.test(cap) ? cap : cap + '.';
+}
+
+function buildRevisionProposal(
+  script        ,
+  notes             ,
+  selectedIds          ,
+)                   {
+  const chosen = notes.filter((n) => selectedIds.includes(n.id));
+  const ins              = chosen.map((n) => {
+    const at = sentenceEndChar(script, n.anchorIndex);
+    const ctxStart = Math.max(0, script.lastIndexOf('.', at - 2) + 1);
+    return { noteId: n.id, at, text: tidy(n.words), context: script.slice(ctxStart, at).trim() };
+  });
+  // aplica de trás para frente para não deslocar posições
+  let proposed = script;
+  for (const i of [...ins].sort((a, b) => b.at - a.at)) {
+    proposed = proposed.slice(0, i.at) + ' ' + i.text + proposed.slice(i.at);
+  }
+  return { original: script, proposed, insertions: ins.sort((a, b) => a.at - b.at) };
+}
+
+/**
+ * Prompt para a camada de IA (Fase 7) reescrever a proposta com fluidez,
+ * mantendo a voz do apresentador. A resposta volta como sugestão; o app mostra
+ * a diferença e só aplica com aprovação.
+ */
+function buildAiRevisionPrompt(p                  )         {
+  const parts = p.insertions
+    .map((i, k) => `${k + 1}. Depois de: "${i.context}"\n   Improviso: "${i.text}"`)
+    .join('\n');
+  return [
+    'Você é editor de roteiros falados em português do Brasil.',
+    'Incorpore as improvisações abaixo ao roteiro, nos pontos indicados.',
+    'Regras: preserve o restante do roteiro palavra por palavra; ajuste só o',
+    'necessário para o improviso soar natural na fala; remova vícios de',
+    'linguagem (né, tipo, então); não invente fatos; responda apenas com o',
+    'roteiro revisado.',
+    '',
+    'ROTEIRO ORIGINAL:',
+    p.original,
+    '',
+    'IMPROVISAÇÕES SELECIONADAS:',
+    parts,
+  ].join('\n');
+}
+
+
+</script>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const SAMPLE = 'Olá, pessoal! Hoje eu vou mostrar como gravar vídeos melhores usando apenas o celular. O primeiro passo é cuidar da iluminação. Procure uma janela com luz natural e posicione o rosto de frente para ela.\n\nO segundo passo é o áudio. Um microfone de lapela barato já faz uma diferença enorme na qualidade.\n\nO terceiro passo é o enquadramento. Deixe os olhos no terço superior da tela e mantenha a câmera na altura do rosto.\n\nPor fim, grave sempre um pequeno teste antes de começar. Assim você evita surpresas e economiza tempo na edição.';
+
+// ---------- armazenamento (localStorage com fallback em memória)
+let mem = null;
+function load() {
+  if (mem) return mem;
+  try { mem = JSON.parse(localStorage.getItem('stp.v1')); } catch (e) {}
+  if (!mem || !mem.scripts) mem = { scripts: [{ id: 's1', title: 'Exemplo — dicas de gravação', folder: 'Exemplos', text: SAMPLE, updated: Date.now() }], sessions: [], settings: {} };
+  return mem;
+}
+function save() { try { localStorage.setItem('stp.v1', JSON.stringify(mem)); } catch (e) {} }
+const db = load();
+const S = Object.assign({ fs: 44, lh: 1.45, pm: 8, sp: 60, sens: 0.5, pause: 900, theme: 'night', mirror: false, hl: true, test: false, mode: 'smart', cam: false, facing: 'user', orient: 'v', res: '1080', timer: 3, tbh: 44 }, db.settings);
+const countWords = (t) => (t.match(/[\p{L}\p{N}]+/gu) || []).length;
+const fmtDur = (w, wpm = 140) => { const s = Math.round((w / wpm) * 60); return `${Math.floor(s / 60)}min ${String(s % 60).padStart(2, '0')}s`; };
+const fmtT = (ms) => { const s = Math.floor(ms / 1000); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
+
+// ---------- home
+function show(v) { for (const el of document.querySelectorAll('.view')) el.classList.toggle('on', el.id === v); window.scrollTo(0, 0); }
+function renderHome() {
+  const scripts = [...db.scripts].sort((a, b) => b.updated - a.updated);
+  $('lib-count').textContent = `${scripts.length} roteiro${scripts.length === 1 ? '' : 's'}`;
+  $('b-start-sub').textContent = scripts[0] ? scripts[0].title : 'Crie um roteiro primeiro';
+  $('lib').innerHTML = scripts.length ? scripts.map((s) => `<div class="row"><div><b>${esc(s.title || 'Sem título')}</b><span>${esc(s.folder || 'Sem pasta')} · ${countWords(s.text)} palavras · ~${fmtDur(countWords(s.text))}</span></div><div class="bar" style="margin:0"><button data-edit="${esc(s.id)}">Editar</button><button class="pri" data-run="${esc(s.id)}">Ler</button></div></div>`).join('') : '<p class="empty">Nenhum roteiro ainda.</p>';
+  const ss = db.sessions.slice(-8).reverse();
+  $('sess').innerHTML = ss.length ? ss.map((x) => `<div class="row"><div><b>${esc(x.title)}</b><span>${new Date(x.date).toLocaleString('pt-BR')} · ${fmtT(x.durationMs)} · ${x.notes.length} improviso(s)</span></div><button data-sess="${esc(x.id)}">Smart Notes</button></div>`).join('') : '<p class="empty">As sessões aparecem aqui depois da primeira leitura.</p>';
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.edit) openEditor(t.dataset.edit);
+  if (t.dataset.run) openPrompter(t.dataset.run);
+  if (t.dataset.sess) { const x = db.sessions.find((s) => s.id === t.dataset.sess); if (x) openNotes(x); }
+});
+$('b-new').onclick = () => openEditor(null);
+$('b-lib').onclick = () => $('lib').scrollIntoView({ behavior: 'smooth' });
+$('b-start').onclick = () => { const s = [...db.scripts].sort((a, b) => b.updated - a.updated)[0]; s ? openPrompter(s.id) : openEditor(null); };
+$('b-set').onclick = () => { openPrompter(([...db.scripts].sort((a, b) => b.updated - a.updated)[0] || {}).id); openSheet('s-opts'); };
+
+// ---------- editor
+let editing = null;
+function openEditor(id) {
+  editing = id ? db.scripts.find((s) => s.id === id) : null;
+  $('e-h').textContent = editing ? 'Editar roteiro' : 'Novo roteiro';
+  $('e-title').value = editing ? editing.title : '';
+  $('e-folder').value = editing ? editing.folder || '' : '';
+  $('e-text').value = editing ? editing.text : '';
+  meta(); show('v-edit');
+}
+function meta() { const w = countWords($('e-text').value); $('e-meta').textContent = `${w} palavras · duração estimada ${fmtDur(w)}`; }
+$('e-text').oninput = meta;
+$('e-back').onclick = () => { renderHome(); renderRecs(); show('v-home'); };
+$('e-imp').onclick = () => $('e-file').click();
+$('e-file').onchange = async () => { const f = $('e-file').files[0]; if (!f) return; $('e-text').value = await f.text(); if (!$('e-title').value) $('e-title').value = f.name.replace(/\.[^.]+$/, ''); meta(); };
+function commitEditor() {
+  const text = $('e-text').value.trim(); if (!text) return null;
+  if (!editing) { editing = { id: 's' + Date.now(), title: '', folder: '', text: '', updated: 0 }; db.scripts.push(editing); }
+  Object.assign(editing, { title: $('e-title').value.trim() || 'Sem título', folder: $('e-folder').value.trim(), text, updated: Date.now() });
+  save(); return editing;
+}
+$('e-save').onclick = () => { if (commitEditor()) { renderHome(); show('v-home'); } };
+$('e-run').onclick = () => { const s = commitEditor(); if (s) openPrompter(s.id); };
+
+// ---------- prompter
+let script = null, tracker = null, spans = [], bySentence = [], running = false, t0 = 0, y = 0, lastFrame = 0;
+let lastDisp = -1, lastSent = -1, snap = null, rec = null, micBlocked = false, lastSpeech = 0;
+const stab = new TranscriptStabilizer(2);
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const STATE_TXT = { idle: 'Pronto', reading: 'Lendo', paused: 'Pausa', improvising: 'Improviso · congelado' };
+
+function applyStyle() {
+  const p = $('prompter').style, th = { night: ['#000', '#f2f0ea', 'rgba(242,240,234,.38)'], paper: ['#fbfaf6', '#121212', 'rgba(18,18,18,.38)'], yellow: ['#000', '#ffe14d', 'rgba(255,225,77,.35)'] }[S.theme];
+  p.setProperty('--pbg', th[0]); p.setProperty('--pink', th[1]); p.setProperty('--ppast', th[2]);
+  const tx = $('text').style; tx.setProperty('--pfs', S.fs + 'px'); tx.setProperty('--plh', S.lh); tx.setProperty('--pm', S.pm + '%');
+  $('text').classList.toggle('hl', S.hl); $('p-test').classList.toggle('on', S.test);
+  $('p-mode').value = S.mode;
+  $('prompter').style.setProperty('--tbh', S.tbh + '%');
+  $('p-cam').classList.toggle('on', S.cam); $('p-cam').setAttribute('aria-pressed', S.cam);
+  if (tracker) tracker.setConfig({ sensitivity: S.sens, pauseMs: S.pause });
+  db.settings = S; save();
+}
+function openPrompter(id) {
+  script = db.scripts.find((s) => s.id === id); if (!script) { openEditor(null); return; }
+  tracker = new SmartSpeechTracker(script.text, { sensitivity: S.sens, pauseMs: S.pause });
+  let html = '', at = 0; bySentence = [];
+  for (const t of tracker.script) { html += esc(script.text.slice(at, t.start)) + `<span class="w" data-i="${t.index}">${esc(script.text.slice(t.start, t.end))}</span>`; at = t.end; }
+  $('text').innerHTML = html + esc(script.text.slice(at));
+  spans = [...$('text').querySelectorAll('.w')];
+  for (const t of tracker.script) (bySentence[t.sentence] ||= []).push(spans[t.index]);
+  lastDisp = -1; lastSent = -1; y = 0; snap = tracker.snapshot();
+  $('prompter').classList.add('on'); applyStyle(); paint(snap); setState('idle');
+  $('p-time').textContent = '00:00'; $('p-wpm').textContent = `~${fmtDur(tracker.script.length)}`;
+  requestAnimationFrame(loop);
+}
+function setState(st) {
+  const p = $('prompter'); p.classList.remove('st-idle', 'st-reading', 'st-paused', 'st-improvising'); p.classList.add('st-' + st);
+  $('p-state').textContent = S.mode === 'smart' ? STATE_TXT[st] : (running ? (S.mode === 'voice' ? (Date.now() - lastSpeech < 800 ? 'Rolando pela voz' : 'Aguardando voz') : 'Rolagem automática') : 'Pronto');
+}
+function paint(s) {
+  snap = s; const d = s.displayPosition;
+  if (d !== lastDisp) {
+    const lo = Math.min(d, lastDisp), hi = Math.max(d, lastDisp);
+    for (let i = Math.max(0, lo); i <= hi && i < spans.length; i++) spans[i].classList.toggle('past', i <= d);
+    if (spans[lastDisp]) spans[lastDisp].classList.remove('cur');
+    if (spans[d]) spans[d].classList.add('cur');
+    lastDisp = d;
+  }
+  const sent = tracker.script[Math.max(0, d + 1)] ? tracker.script[Math.max(0, d + 1)].sentence : s.sentence;
+  if (sent !== lastSent) { (bySentence[lastSent] || []).forEach((e) => e.classList.remove('sent')); (bySentence[sent] || []).forEach((e) => e.classList.add('sent')); lastSent = sent; }
+  $('p-prog').style.width = (s.progress * 100).toFixed(1) + '%';
+  if (running) $('p-wpm').textContent = s.wordsPerMinute ? `${s.wordsPerMinute} ppm` : '';
+  const g = $('p-ghost'); g.classList.toggle('on', s.state === 'improvising');
+  if (s.activeNote) g.textContent = 'Improviso: ' + s.activeNote.text.split(' ').slice(-14).join(' ');
+  setState(s.state);
+}
+function loop(ts) {
+  if (!$('prompter').classList.contains('on')) return;
+  const dt = Math.min(0.1, (ts - (lastFrame || ts)) / 1000); lastFrame = ts;
+  const stageH = $('tbox').clientHeight;
+  if (running) { tracker.tick(performance.now()); $('p-time').textContent = fmtT(Date.now() - t0); }
+  if (S.mode === 'smart') {
+    const i = Math.max(0, snap ? snap.displayPosition + 1 : 0), el = spans[Math.min(i, spans.length - 1)];
+    if (el) { const target = el.offsetTop + el.offsetHeight / 2 - stageH * 0.22; y += (target - y) * Math.min(1, dt * 5); }
+  } else if (running && (S.mode === 'classic' || Date.now() - lastSpeech < 800)) {
+    y += S.sp * dt * (S.fs / 44);
+  }
+  y = Math.max(-stageH * 0.22 + 10, y);
+  $('text').style.transform = `translateY(${-y}px)` + (S.mirror ? ' scaleX(-1)' : '');
+  requestAnimationFrame(loop);
+}
+function feed(stable, vol) {
+  if (stable.length || vol.length) lastSpeech = Date.now();
+  tracker.push(stable, vol, performance.now()); paint(tracker.snapshot());
+}
+function banner(msg) { $('p-banner').textContent = msg; $('p-banner').classList.toggle('on', !!msg); }
+function startRec() {
+  if (!SR) { banner('Este navegador não oferece reconhecimento de voz. Use Chrome (Android/desktop) ou Safari (iPhone), ou ative o Teste manual em Ajustes.'); return; }
+  rec = new SR(); rec.lang = 'pt-BR'; rec.continuous = true; rec.interimResults = true; stab.reset();
+  rec.onstart = () => $('p-mic').classList.add('on');
+  rec.onresult = (e) => {
+    let txt = '', allFinal = true;
+    for (let i = 0; i < e.results.length; i++) { txt += e.results[i][0].transcript + ' '; if (!e.results[i].isFinal) allFinal = false; }
+    const r = stab.update(txt, allFinal); feed(r.stable, r.volatile);
+  };
+  rec.onerror = (e) => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+      micBlocked = true; banner('O reconhecimento de voz foi bloqueado. No iPhone: abra no Safari (não na tela de início), permita o microfone e confira se Siri e Ditado estão ativados em Ajustes. Dentro do Claude o microfone não funciona: use o endereço hospedado ou o Teste manual.');
+    } else if (e.error === 'audio-capture') {
+      banner('O reconhecimento de voz não conseguiu usar o microfone (ele pode estar ocupado pela gravação). Tente de novo; se repetir, grave com a câmera desligada e me conte.');
+    } else if (e.error !== 'no-speech' && e.error !== 'aborted') banner('Reconhecimento de voz: ' + e.error + ' — tentando de novo.');
+  };
+  rec.onend = () => { $('p-mic').classList.toggle('on', !!stream); if (running && !micBlocked) setTimeout(() => running && startRec(), 120); };
+  try { rec.start(); } catch (err) { banner('Não foi possível iniciar o microfone: ' + err.message); }
+}
+// ---------- câmera e gravação (getUserMedia + MediaRecorder, gratuito, no próprio aparelho)
+let stream = null, recorder = null, chunks = [], starting = false, wake = null;
+const RES = { 720: [720, 1280], 1080: [1080, 1920], 2160: [2160, 3840] };
+async function camOn() {
+  camOff();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { banner('Este navegador não dá acesso à câmera. No iPhone, use o Safari num endereço HTTPS.'); return false; }
+  const [a, b] = RES[S.res] || RES[1080], v = S.orient === 'v';
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: S.facing, width: { ideal: v ? a : b }, height: { ideal: v ? b : a }, aspectRatio: { ideal: v ? 9 / 16 : 16 / 9 }, frameRate: { ideal: 30 } },
+      audio: { echoCancellation: true, noiseSuppression: true },
+    });
+  } catch (e) {
+    banner('Não foi possível abrir a câmera (' + (e.name || e.message) + '). Permita câmera e microfone para este site no Safari. Dentro do Claude a câmera não funciona.');
+    S.cam = false; applyStyle(); return false;
+  }
+  const cam = $('cam'); cam.srcObject = stream; cam.style.transform = S.facing === 'user' ? 'scaleX(-1)' : '';
+  try { await cam.play(); } catch (e) {}
+  $('prompter').classList.add('cam'); $('p-mic').classList.add('on'); return true;
+}
+function camOff() {
+  if (stream) for (const t of stream.getTracks()) t.stop();
+  stream = null; $('cam').srcObject = null; $('prompter').classList.remove('cam'); $('p-mic').classList.remove('on');
+}
+function pickMime() {
+  if (!window.MediaRecorder) return null;
+  for (const m of ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm']) if (MediaRecorder.isTypeSupported(m)) return m;
+  return '';
+}
+function startRecording() {
+  const mime = pickMime();
+  if (mime === null) { banner('Este navegador não grava vídeo. O teleprompter segue funcionando sem gravar.'); return; }
+  chunks = [];
+  const bps = { 720: 4e6, 1080: 8e6, 2160: 20e6 }[S.res] || 8e6;
+  try { recorder = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: bps } : undefined); }
+  catch (e) { recorder = new MediaRecorder(stream); }
+  recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  recorder.start(1000); $('p-rec').classList.add('on');
+}
+function stopRecording() {
+  return new Promise((res) => {
+    if (!recorder || recorder.state === 'inactive') return res(null);
+    recorder.onstop = () => res(new Blob(chunks, { type: (recorder.mimeType || 'video/mp4').split(';')[0] }));
+    recorder.stop();
+  });
+}
+function countdown(n) {
+  return new Promise((res) => {
+    const el = $('p-count'); el.classList.add('on');
+    const step = () => { if (n <= 0) { el.classList.remove('on'); return res(); } el.textContent = n--; setTimeout(step, 1000); };
+    step();
+  });
+}
+async function start() {
+  if (starting || running) return; starting = true; banner('');
+  if (S.cam && !stream) await camOn();
+  if (S.timer > 0) await countdown(S.timer);
+  starting = false; running = true; micBlocked = false; t0 = Date.now(); tracker.start(performance.now());
+  $('p-go').textContent = 'Parar'; $('p-go').classList.add('stop');
+  if (S.cam && stream) startRecording();
+  if (S.mode !== 'classic' && !S.test) startRec();
+  if (S.mode === 'classic') setState('reading');
+  try { wake = navigator.wakeLock ? await navigator.wakeLock.request('screen') : null; } catch (e) { wake = null; }
+}
+async function stop() {
+  running = false; if (rec) { try { rec.stop(); } catch (e) {} rec = null; }
+  $('p-mic').classList.toggle('on', !!stream); $('p-go').textContent = 'Começar'; $('p-go').classList.remove('stop');
+  try { wake && wake.release(); } catch (e) {} wake = null;
+  const s = tracker.stop(performance.now()); paint(s);
+  const sess = { id: 'x' + Date.now(), scriptId: script.id, title: script.title, date: Date.now(), durationMs: Date.now() - t0, notes: s.notes };
+  db.sessions.push(sess); db.sessions = db.sessions.slice(-30); save();
+  const blob = await stopRecording(); recorder = null; $('p-rec').classList.remove('on');
+  if (blob && blob.size) {
+    const r = { id: 'r' + Date.now(), title: script.title, date: Date.now(), durationMs: sess.durationMs, type: blob.type, size: blob.size, sessionId: sess.id, blob };
+    await recPut(r); openRec(r);
+  } else if (S.mode === 'smart') openNotes(sess);
+}
+$('p-go').onclick = () => (running ? stop() : start());
+$('p-cam').onclick = async () => { S.cam = !S.cam; applyStyle(); if (S.cam) await camOn(); else if (!running) camOff(); };
+$('p-close').onclick = async () => { if (running) await stop(); camOff(); $('prompter').classList.remove('on'); closeSheets(); renderHome(); renderRecs(); show('v-home'); };
+for (const k of ['facing', 'orient', 'res', 'timer']) {
+  $('o-' + k).value = String(S[k]);
+  $('o-' + k).onchange = async () => { S[k] = k === 'timer' ? +$('o-' + k).value : $('o-' + k).value; applyStyle(); if (stream && !running) await camOn(); };
+}
+
+// ---------- vídeos guardados (IndexedDB, só neste aparelho)
+let idbP = null;
+function idb() {
+  if (!idbP) idbP = new Promise((res, rej) => {
+    try { const r = indexedDB.open('stp', 1); r.onupgradeneeded = () => r.result.createObjectStore('recs', { keyPath: 'id' }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }
+    catch (e) { rej(e); }
+  });
+  return idbP;
+}
+const memRecs = new Map();
+async function recStore(mode, fn) {
+  const d = await idb();
+  return new Promise((res, rej) => { const t = d.transaction('recs', mode); const q = fn(t.objectStore('recs')); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); });
+}
+async function recPut(r) { memRecs.set(r.id, r); try { await recStore('readwrite', (st) => st.put(r)); } catch (e) {} }
+async function recAll() { try { return (await recStore('readonly', (st) => st.getAll())) || []; } catch (e) { return [...memRecs.values()]; } }
+async function recDel(id) { memRecs.delete(id); try { await recStore('readwrite', (st) => st.delete(id)); } catch (e) {} }
+const mb = (n) => (n / 1048576).toFixed(n > 1e8 ? 0 : 1) + ' MB';
+async function renderRecs() {
+  const list = (await recAll()).sort((a, b) => b.date - a.date);
+  $('recs').innerHTML = list.length ? list.map((r) => `<div class="row"><div><b>${esc(r.title)}</b><span>${new Date(r.date).toLocaleString('pt-BR')} · ${fmtT(r.durationMs)} · ${mb(r.size)}</span></div><button data-rec="${esc(r.id)}">Ver</button></div>`).join('') : '<p class="empty">Ative “Câmera” no teleprompter para gravar.</p>';
+  try { const e = await navigator.storage.estimate(); $('store').textContent = list.length ? `Ocupando ${mb(e.usage || 0)} neste navegador.` : ''; } catch (e) {}
+}
+let curRec = null, curUrl = null;
+function openRec(r) {
+  curRec = r; if (curUrl) URL.revokeObjectURL(curUrl); curUrl = URL.createObjectURL(r.blob);
+  $('r-video').src = curUrl;
+  $('r-meta').textContent = `${r.title} · ${fmtT(r.durationMs)} · ${mb(r.size)} · ${r.type.includes('mp4') ? 'MP4' : 'WebM'}`;
+  const sess = db.sessions.find((x) => x.id === r.sessionId);
+  $('r-notes').textContent = sess ? `Smart Notes (${sess.notes.length})` : 'Smart Notes';
+  $('r-notes').disabled = !sess;
+  openSheet('s-rec');
+}
+const recFile = (r) => { const d = new Date(r.date), z = (n) => String(n).padStart(2, '0'); return new File([r.blob], `teleprompter-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}.${r.type.includes('mp4') ? 'mp4' : 'webm'}`, { type: r.type }); };
+$('r-share').onclick = async () => {
+  if (!curRec) return; const f = recFile(curRec);
+  try { if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f] }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  $('r-dl').click();
+};
+$('r-dl').onclick = () => { if (!curRec) return; const f = recFile(curRec), a = document.createElement('a'); a.href = curUrl; a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); };
+$('r-del').onclick = async () => {
+  if (!curRec) return;
+  if ($('r-del').dataset.sure !== '1') { $('r-del').dataset.sure = '1'; $('r-del').textContent = 'Toque de novo para excluir'; return; }
+  await recDel(curRec.id); $('r-del').dataset.sure = ''; $('r-del').textContent = 'Excluir'; curRec = null; closeSheets(); renderRecs();
+};
+$('r-close').onclick = () => { $('r-video').pause(); closeSheets(); };
+$('r-notes').onclick = () => { const sess = curRec && db.sessions.find((x) => x.id === curRec.sessionId); $('r-video').pause(); if (sess) openNotes(sess); };
+document.addEventListener('click', async (e) => { const t = e.target.closest('button[data-rec]'); if (!t) return; const r = (await recAll()).find((x) => x.id === t.dataset.rec); if (r) openRec(r); });
+$('p-mode').onchange = () => { S.mode = $('p-mode').value; applyStyle(); };
+$('p-minus').onclick = () => { S.fs = Math.max(22, S.fs - 4); applyStyle(); };
+$('p-plus').onclick = () => { S.fs = Math.min(96, S.fs + 4); applyStyle(); };
+$('text').onclick = (e) => { const w = e.target.closest('.w'); if (w && tracker) { tracker.seek(+w.dataset.i - 1, performance.now()); paint(tracker.snapshot()); } };
+// teste manual: envia palavra a palavra, no ritmo de fala (~150 ppm)
+let typing = Promise.resolve();
+$('p-send').onclick = () => {
+  const words = $('p-say').value.trim().split(/\s+/).filter(Boolean); $('p-say').value = '';
+  if (!running) start();
+  typing = typing.then(() => words.reduce((p, w) => p.then(() => new Promise((r) => setTimeout(() => { feed([w], []); r(); }, 400))), Promise.resolve()));
+};
+$('p-say').onkeydown = (e) => { if (e.key === 'Enter') $('p-send').click(); };
+
+// ---------- ajustes
+function openSheet(id) { closeSheets(); $(id).classList.add('on'); }
+function closeSheets() { for (const s of document.querySelectorAll('.sheet')) s.classList.remove('on'); }
+$('p-opts').onclick = () => openSheet('s-opts');
+$('o-done').onclick = closeSheets;
+$('o-full').onclick = () => { try { const p = document.documentElement.requestFullscreen && document.documentElement.requestFullscreen(); p && p.catch(() => {}); } catch (e) {} };
+const RNG = { tbh: [(v) => v + '%'], fs: [(v) => v + 'px'], lh: [(v) => (+v).toFixed(2)], pm: [(v) => v + '%'], sp: [(v) => v + ' px/s'], sens: [(v) => Math.round(v * 100) + '%'], pause: [(v) => (v / 1000).toFixed(1) + ' s'] };
+for (const k of Object.keys(RNG)) {
+  const el = $('o-' + k), out = $('o-' + k + '-v'); el.value = S[k]; out.textContent = RNG[k][0](S[k]);
+  el.oninput = () => { S[k] = +el.value; out.textContent = RNG[k][0](S[k]); applyStyle(); };
+}
+$('o-theme').value = S.theme; $('o-theme').onchange = () => { S.theme = $('o-theme').value; applyStyle(); };
+for (const k of ['mirror', 'hl', 'test']) { $('o-' + k).checked = S[k]; $('o-' + k).onchange = () => { S[k] = $('o-' + k).checked; applyStyle(); }; }
+
+// ---------- Smart Notes
+let notesSess = null, proposal = null;
+function openNotes(sess) {
+  notesSess = sess; proposal = null; $('n-prop').hidden = true;
+  const sc = db.scripts.find((s) => s.id === sess.scriptId);
+  const toks = sc ? new SmartSpeechTracker(sc.text).script : [];
+  $('n-sum').textContent = sess.notes.length ? `${sess.notes.length} improviso(s) registrados em ${fmtT(sess.durationMs)} de sessão. O roteiro original não foi alterado.` : 'Nenhum improviso nesta sessão. O roteiro segue como estava.';
+  $('n-list').innerHTML = sess.notes.map((n) => {
+    const ctx = toks.slice(Math.max(0, n.anchorIndex - 5), n.anchorIndex + 1).map((t) => t.raw).join(' ');
+    return `<label class="note"><input type="checkbox" data-n="${n.id}" checked><div><span class="when">${fmtT(n.startMs)}–${fmtT(n.endMs)} · depois de “…${esc(ctx)}”</span><q>${esc(n.text)}</q></div></label>`;
+  }).join('');
+  $('n-merge').disabled = !sess.notes.length;
+  openSheet('s-notes');
+}
+$('n-keep').onclick = closeSheets;
+$('n-merge').onclick = () => {
+  const sc = db.scripts.find((s) => s.id === notesSess.scriptId); if (!sc) return;
+  const ids = [...$('n-list').querySelectorAll('input:checked')].map((i) => +i.dataset.n);
+  proposal = buildRevisionProposal(sc.text, notesSess.notes, ids);
+  let html = '', at = 0;
+  for (const i of proposal.insertions) { html += esc(sc.text.slice(at, i.at)) + ' <ins>' + esc(i.text) + '</ins>'; at = i.at; }
+  $('n-diff').innerHTML = html + esc(sc.text.slice(at)); $('n-prop').hidden = false;
+};
+$('n-ok').onclick = () => {
+  const sc = db.scripts.find((s) => s.id === notesSess.scriptId); if (!proposal || !sc) return;
+  db.scripts.push({ id: 's' + Date.now(), title: sc.title + ' (v2)', folder: sc.folder, text: proposal.proposed, updated: Date.now() });
+  save(); closeSheets(); $('n-sum').textContent = ''; banner('Nova versão salva em Meus roteiros. O original continua intacto.');
+};
+$('n-no').onclick = () => { proposal = null; $('n-prop').hidden = true; };
+$('n-ai').onclick = async () => { if (!proposal) return; try { await navigator.clipboard.writeText(buildAiRevisionPrompt(proposal)); $('n-ai').textContent = 'Copiado'; } catch (e) { $('n-ai').textContent = 'Não foi possível copiar'; } };
+
+renderHome(); renderRecs();
+}
+</script>
+</body>
+</html>
